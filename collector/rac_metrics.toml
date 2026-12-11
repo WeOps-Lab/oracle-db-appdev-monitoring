@@ -1,5 +1,6 @@
 [[metric]]
 context = "rac"
 metricsdesc = { node = "Number of nodes in the RAC cluster." }
-request = "select count(*) as node from gv$instance where database_type='RAC'"
+# database_type 从 12.1 才有，11.2 会 ORA-00904。parallel=YES 在 11.2 及更高版本表示该实例跑在集群里。
+request = "select count(*) as node from gv$instance where parallel = 'YES'"
 

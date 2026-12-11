@@ -338,3 +338,7 @@ GRANT SELECT ON V_$ARCHIVE_DEST TO username;
   oracledb_log_file_sync_avg_wait_ms	Oracle数据库日志文件同步平均等待时间
   oracledb_deadlocks_total	Oracle数据库实例启动后累计死锁次数
   oracledb_lock_waiting_sessions_count	Oracle数据库当前锁等待会话数
+
+#### weops_oracledb_exporter 3.1.6
+- 修复指标
+  oracledb_rac_node	兼容 Oracle 11.2 的 RAC 节点数
