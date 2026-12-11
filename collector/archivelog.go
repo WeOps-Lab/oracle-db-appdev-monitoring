@@ -30,47 +30,58 @@ func (e *Exporter) scrapeArchivedInfo(db *sql.DB, ch chan<- prometheus.Metric) e
 	}
 
 	if strings.Contains(archDest, "+") {
-		archDest := strings.Replace(archDest, "+", "", -1)
-		if strings.Contains(archDest, "/") {
-			archDest = strings.Split(archDest, "/")[0]
-		}
-		var diskgrouName, state string
-		var totalMb, freeMb, usage float64
-		sqlStr := fmt.Sprintf("select NAME, state ,total_MB, free_MB from v$asm_diskgroup where name='%s'", archDest)
-		if err := db.QueryRow(sqlStr).Scan(&diskgrouName, &state, &totalMb, &freeMb); err != nil {
-			e.logger.Error(fmt.Sprintf("query from asm_disgroup error: %v \n", err))
-			return nil
-		}
-		usage = 100 * (totalMb - freeMb) / totalMb
-		e.logger.Debug(fmt.Sprintf("scrape asm disk usage:%v by diskgrou name: %v \n", usage, diskgrouName))
-
-		ch <- prometheus.MustNewConstMetric(NewDesc("archived_log_total", "ArchivedLogTotalSize", nil, prometheus.Labels{"diskgroup_name": diskgrouName}),
-			prometheus.GaugeValue, totalMb*1024*1024) // 统一以bytes单位输出
-		ch <- prometheus.MustNewConstMetric(NewDesc("archived_log_used", "ArchivedLogUsedSize", nil, prometheus.Labels{"diskgroup_name": diskgrouName}),
-			prometheus.GaugeValue, (totalMb-freeMb)*1024*1024) // 统一以bytes单位输出
-		ch <- prometheus.MustNewConstMetric(NewDesc("archived_log_usage_ratio", "ArchivedLogUsage", nil, prometheus.Labels{"diskgroup_name": diskgrouName}),
-			prometheus.GaugeValue, usage)
-
+		e.scrapeASMArchiveSpace(db, ch, archDest)
+		return nil
 	}
-	//else {
-	//	// 从本地磁盘获取
-	//	diskInfo, _ := disk.Usage(archDest)
-	//	if diskInfo == nil {
-	//		return nil
-	//	}
-	//	var total, usage, usageRatio float64
-	//	//var total, usage float64
-	//	usageRatio = diskInfo.UsedPercent
-	//	total = float64(diskInfo.Total)
-	//	usage = float64(diskInfo.Used)
-	//	ch <- prometheus.MustNewConstMetric(NewDesc("archived_log_total", "ArchivedLogTotalSize", nil),
-	//		prometheus.GaugeValue, total)
-	//	ch <- prometheus.MustNewConstMetric(NewDesc("archived_log_used", "ArchivedLogUsedSize", nil),
-	//		prometheus.GaugeValue, usage)
-	//	ch <- prometheus.MustNewConstMetric(NewDesc("archived_log_usage_ratio", "ArchivedLogUsage", nil),
-	//		prometheus.GaugeValue, usageRatio)
-	//}
+	e.scrapeFilesystemArchiveSpace(db, ch, archDest)
 	return nil
+}
+
+func (e *Exporter) scrapeASMArchiveSpace(db *sql.DB, ch chan<- prometheus.Metric, archDest string) {
+	diskgroup := strings.TrimPrefix(archDest, "+")
+	if slash := strings.Index(diskgroup, "/"); slash >= 0 {
+		diskgroup = diskgroup[:slash]
+	}
+	var name, state string
+	var totalMb, freeMb float64
+	query := "select NAME, state, total_MB, free_MB from v$asm_diskgroup where name = :1"
+	if err := db.QueryRow(query, diskgroup).Scan(&name, &state, &totalMb, &freeMb); err != nil {
+		e.logger.Error("query asm diskgroup for archive destination", "destination", archDest, "error", err)
+		return
+	}
+	emitArchiveSpace(ch, name, totalMb*1024*1024, (totalMb-freeMb)*1024*1024)
+}
+
+func (e *Exporter) scrapeFilesystemArchiveSpace(db *sql.DB, ch chan<- prometheus.Metric, archDest string) {
+	var name string
+	var limit, used float64
+	err := db.QueryRow(`select name, space_limit, space_used from v$recovery_file_dest`).Scan(&name, &limit, &used)
+	if err != nil {
+		if err != sql.ErrNoRows {
+			e.logger.Error("query recovery file dest for archive destination", "destination", archDest, "error", err)
+		}
+		return
+	}
+	if normalizeArchivePath(name) != normalizeArchivePath(archDest) || limit <= 0 {
+		e.logger.Debug("archive destination is outside the fast recovery area", "destination", archDest)
+		return
+	}
+	emitArchiveSpace(ch, name, limit, used)
+}
+
+func normalizeArchivePath(path string) string {
+	return strings.TrimRight(strings.TrimSpace(path), `/\`)
+}
+
+func emitArchiveSpace(ch chan<- prometheus.Metric, name string, totalBytes, usedBytes float64) {
+	usage := 0.0
+	if totalBytes > 0 {
+		usage = usedBytes / totalBytes * 100
+	}
+	labels := prometheus.Labels{"diskgroup_name": name}
+	ch <- prometheus.MustNewConstMetric(NewDesc("archived_log_total", "ArchivedLogTotalSize", nil, labels), prometheus.GaugeValue, totalBytes)
+	ch <- prometheus.MustNewConstMetric(NewDesc("archived_log_used", "ArchivedLogUsedSize", nil, labels), prometheus.GaugeValue, usedBytes)
+	ch <- prometheus.MustNewConstMetric(NewDesc("archived_log_usage_ratio", "ArchivedLogUsage", nil, labels), prometheus.GaugeValue, usage)
 }
 
 func (e *Exporter) findArchDest(db *sql.DB) string {

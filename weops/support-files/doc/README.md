@@ -139,6 +139,7 @@ GRANT SELECT ON V_$ASM_FILE TO username;
 GRANT SELECT ON V_$DATAGUARD_STATS TO username;
 GRANT SELECT ON V_$DATABASE TO username;
 GRANT SELECT ON V_$ARCHIVE_DEST TO username;
+GRANT SELECT ON V_$RECOVERY_FILE_DEST TO username;
 ```
 
 如果不启用 RAC、ASM、Data Guard 或归档日志采集，可以不执行对应的“额外权限”授权。不要为了简化配置直接授予 `DBA` 或 `SELECT ANY DICTIONARY`。
@@ -342,3 +343,7 @@ GRANT SELECT ON V_$ARCHIVE_DEST TO username;
 #### weops_oracledb_exporter 3.1.6
 - 修复指标
   oracledb_rac_node	兼容 Oracle 11.2 的 RAC 节点数
+
+#### weops_oracledb_exporter 3.1.7
+- 修复指标
+  oracledb_archived_log_usage_ratio	快速恢复区在本地目录时也可统计归档空间
